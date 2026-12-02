@@ -1,7 +1,7 @@
 #/***************************************************************************
 # QGisImajnetPlugin
 #
-# 
+#
 #							 -------------------
 #		begin				: 2018-06-20
 #		git sha				: $Format:%H$
@@ -22,47 +22,49 @@
 # Edit the following to match your sources lists
 #################################################
 
-VERSION=1.0.3
-VERSION_PATTERN='s/version=V.X/version=$(VERSION)/g'
-BUILD_DATE=`date +'%y-%m-%d %H:%M'`
-BUILD_DATE_FILE=`date +'%y-%m-%d_%H_%M'`
+VERSION=2.0.0
+QGIS_VERSION ?= $(shell python3 -c "from qgis.core import Qgis; print(str(Qgis.QGIS_VERSION).split('-')[0])" 2>/dev/null || echo unknown)
+BUILD_DATE := $(shell date '+%Y-%m-%d %H:%M')
+BUILD_DATE_FILE := $(shell printf '%s' '$(BUILD_DATE)' | tr ' :' '__')
 
 #Add iso code for any locales you want to support here (space separated)
 # default is no locales
 # LOCALES = af
-LOCALES = fr
+LOCALES = fr es
 
 # If locales are enabled, set the name of the lrelease binary on your system. If
 # you have trouble compiling the translations, you may have to specify the full path to
 # lrelease
-LRELEASE = lrelease
-#LRELEASE = lrelease-qt4
+LRELEASE ?= lrelease
 
 
 # translation
 SOURCES = \
 	__init__.py \
-	QGisImajnetPlugin.py QGisImajnetPlugin_dockwidget.py
+	qgis_imajnet_plugin.py ui/qgis_imajnet_plugin_dockwidget.py
 
-PLUGINNAME = imajnet-qgis-plugin
+#based on PLUGINVARIANT we determine the final name of the plugin
+PLUGINVARIANT ?= dev
+ifeq ($(PLUGINVARIANT),release)
+PLUGINNAME ?= imajnet-qgis-plugin
+QGIS_PLUGIN_VARIANT =
+else
+PLUGINNAME ?= imajnet-qgis-plugin-$(PLUGINVARIANT)
+QGIS_PLUGIN_VARIANT ?= $(PLUGINVARIANT)
+endif
 
-PY_FILES = \
-	__init__.py \
-	QGisImajnetPlugin.py QGisImajnetPlugin_dockwidget.py QGisImajnetPlugin_debugwindow.py \
-	TileMapScaleLevels.py PyImajnet.py ImajnetUtils.py ImajnetMapTool.py ImajnetLog.py MarkerManager.py ImajnetMarker.py ImajnetWebView.py QgisImajnetPluginVersion.py QGisImajnetPluginAboutWindow.py
-
-OL_FILES = openlayers/imajnet.py openlayers/openlayers_layer.py openlayers/weblayer.py
-
-UI_FILES = QGisImajnetPlugin_dockwidget_base.ui QGisImajnetPlugin_debugwindow_base.ui QGisImajnetPluginAboutWindow.ui
+SERVER_ENV_DEFAULT ?= test
+DEFAULT_LOG_LEVEL ?= 4
 
 EXTRAS = metadata.txt
 
-EXTRA_DIRS = resources 
+EXTRA_DIRS = resources
 
 COMPILED_RESOURCE_FILES = resources.py
 
 PEP8EXCLUDE=pydev,resources.py,conf.py,third_party,ui
 
+PY_COPY= $(filter-out plugin_upload.py,$(wildcard *.py))
 
 #################################################
 # Normally you would not need to edit below here
@@ -74,26 +76,29 @@ PLUGIN_UPLOAD = ./plugin_upload.py
 
 RESOURCE_SRC=$(shell grep '^ *<file' resources.qrc | sed 's@</file>@@g;s/.*>//g' | tr '\n' ' ')
 
-#QGISDIR=.qgis2
 BUILD_DIR=bin
 
-default: gen_srources
+default: gen_sources
 
 gen_sources:
-	#rm QgisImajnetPluginVersion.py
-	echo  "class QgisImajnetPluginVersion:\n\tversion = '$(VERSION)'\n\tbuildDate = '$(BUILD_DATE)'" > ./QgisImajnetPluginVersion.py
-	
+	python3 ../scripts/generate_version_info.py --version $(VERSION) --build-date "$(BUILD_DATE)"
+
 compile: $(COMPILED_RESOURCE_FILES) gen_sources
 
+RCC ?= /usr/lib/qt6/libexec/rcc
+
 %.py : %.qrc $(RESOURCES_SRC)
-	pyrcc5 -o $*.py  $<
+	$(RCC) -g python -o $*.py $<
+	sed -i 's/^from PySide6 import QtCore/from qgis.PyQt import QtCore/' $*.py
 
 %.qm : %.ts
 	$(LRELEASE) $<
 
-imajnet-sdk: compile transcompile
-	mvn $(MAVEN_CLI_OPTS) -f imajnet-sdk/code/pom.xml clean install  -DbuildImajnetLibrary=true -DbuildImajnetLibraryDoc=true
-	cp -R imajnet-sdk/code/ImajnetLib resources/
+webapp: compile transcompile
+	mkdir -p resources/webapp
+	cp -R ../qgis-webapp/build/. resources/webapp/
+	python3 ../scripts/generate_version_info.py --version $(VERSION) --build-date "$(BUILD_DATE)"
+	cp -f ../qgis-webapp/public/Version.json resources/webapp/Version.json
 
 test: compile transcompile
 	@echo
@@ -113,7 +118,7 @@ test: compile transcompile
 	@echo "e.g. source run-env-linux.sh <path to qgis install>; make test"
 	@echo "----------------------"
 
-deploy: compile doc transcompile imajnet-sdk
+deploy: compile doc transcompile webapp
 	@echo
 	@echo "------------------------------------------"
 	@echo "Deploying plugin to your .qgis2 directory."
@@ -121,20 +126,54 @@ deploy: compile doc transcompile imajnet-sdk
 	# The deploy  target only works on unix like operating system where
 	# the Python plugin directory is located at:
 	# $HOME/$(QGISDIR)/python/plugins
-	mkdir -p $(BUILD_DIR)/$(PLUGINNAME)/openlayers
-	cp -vf $(PY_FILES) $(BUILD_DIR)/$(PLUGINNAME)
-	cp -vf $(OL_FILES) $(BUILD_DIR)/$(PLUGINNAME)/openlayers
-	cp -vf $(UI_FILES) $(BUILD_DIR)/$(PLUGINNAME)
+	mkdir -p $(BUILD_DIR)/$(PLUGINNAME)/bridge
+	cp -vf bridge/*.py $(BUILD_DIR)/$(PLUGINNAME)/bridge
+
+	mkdir -p $(BUILD_DIR)/$(PLUGINNAME)/creation
+	cp -vf creation/*.py $(BUILD_DIR)/$(PLUGINNAME)/creation
+
+	mkdir -p $(BUILD_DIR)/$(PLUGINNAME)/layer_tree
+	cp -vf layer_tree/*.py $(BUILD_DIR)/$(PLUGINNAME)/layer_tree
+
+	mkdir -p $(BUILD_DIR)/$(PLUGINNAME)/projection
+	cp -vf projection/*.py $(BUILD_DIR)/$(PLUGINNAME)/projection
+
+	mkdir -p $(BUILD_DIR)/$(PLUGINNAME)/browser/webview
+	mkdir -p $(BUILD_DIR)/$(PLUGINNAME)/browser/app_browser
+	cp -vf browser/*.py $(BUILD_DIR)/$(PLUGINNAME)/browser
+	cp -vf browser/webview/*.py $(BUILD_DIR)/$(PLUGINNAME)/browser/webview
+	cp -vf browser/app_browser/*.py $(BUILD_DIR)/$(PLUGINNAME)/browser/app_browser
+
+	mkdir -p $(BUILD_DIR)/$(PLUGINNAME)/map
+	cp -vf map/*.py $(BUILD_DIR)/$(PLUGINNAME)/map
+
+	mkdir -p $(BUILD_DIR)/$(PLUGINNAME)/ui
+	cp -vf ui/*.py $(BUILD_DIR)/$(PLUGINNAME)/ui
+	cp -vf ui/*.ui $(BUILD_DIR)/$(PLUGINNAME)/ui
+
+	mkdir -p $(BUILD_DIR)/$(PLUGINNAME)/utils
+	cp -vf utils/*.py $(BUILD_DIR)/$(PLUGINNAME)/utils
+
+	cp -vf $(PY_COPY) $(BUILD_DIR)/$(PLUGINNAME)/
+
+	# Disables vite schema proxy used in dev. Tells webview to use static html file
+	# instead of localhost for vite with the app scheme/proxy - imajnet-plugin://qgis/.
+	sed -i 's/^IMAJNET_USE_VITE_PROXY = True/IMAJNET_USE_VITE_PROXY = False/' $(BUILD_DIR)/$(PLUGINNAME)/imajnet_config.py
+	sed -i 's/^SERVER_ENV_DEFAULT = ".*"/SERVER_ENV_DEFAULT = "$(SERVER_ENV_DEFAULT)"/' $(BUILD_DIR)/$(PLUGINNAME)/ui/dev_mode_menu.py
+	sed -i 's/^DEFAULT_LOG_LEVEL = [0-9].*/DEFAULT_LOG_LEVEL = $(DEFAULT_LOG_LEVEL)/' $(BUILD_DIR)/$(PLUGINNAME)/utils/imajnet_log.py
+
 	cp -vf $(COMPILED_RESOURCE_FILES) $(BUILD_DIR)/$(PLUGINNAME)
 	cp -vf $(EXTRAS) $(BUILD_DIR)/$(PLUGINNAME)
 	cp -vfr i18n $(BUILD_DIR)/$(PLUGINNAME)
-	cp -vfr $(HELP) $(BUILD_DIR)/$(PLUGINNAME)/help
 	# Copy extra directories if any
 	@$(foreach EXTRA_DIR,$(EXTRA_DIRS), cp -R $(EXTRA_DIR) $(BUILD_DIR)/$(PLUGINNAME)/;)
-	# make sure that we are using the compiled lib
-	cd $(BUILD_DIR)/$(PLUGINNAME)/resources; sed -i ':a;N;$$!ba;s/<!--DEV_BEG-->.*<!--DEV_END-->/<link rel="stylesheet" href="ImajnetLib\/css\/imajnetLibrary.css" \/>\n<script type="text\/javascript" src="ImajnetLib\/js\/imajnetLibrary.js"><\/script>\n/g' index.html
-	# write plugin version in metadata.txt
-	cd $(BUILD_DIR)/$(PLUGINNAME); sed -i $(VERSION_PATTERN) metadata.txt
+
+	# stamp plugin + QGIS versions in metadata.txt
+	cd $(BUILD_DIR)/$(PLUGINNAME); \
+		sed -i \
+			-e 's/QGIS_PLUGIN_VARIANT/$(QGIS_PLUGIN_VARIANT)/g' \
+			-e 's/version=VERSION/version=$(VERSION)/g' \
+			metadata.txt
 
 
 
@@ -185,23 +224,24 @@ upload: zip
 	@echo "-------------------------------------"
 	@echo "Uploading plugin to QGIS Plugin repo."
 	@echo "-------------------------------------"
-	$(PLUGIN_UPLOAD) --username=$(OS_GEO_UID) --password=$(OS_GEO_PASSWORD) $(BUILD_DIR)/$(PLUGINNAME)_$(VERSION)_$(BUILD_DATE_FILE).zip
+	@echo "would be uploading $(BUILD_DIR)/$(PLUGINNAME)_$(VERSION)_$(BUILD_DATE_FILE).zip"
+	$(PLUGIN_UPLOAD) --username=$(OS_GEO_UID) --password=$(OS_GEO_PASSWORD) $(BUILD_DIR)/$(PLUGINNAME)_$(VERSION)_$(BUILD_DATE_FILE)_DUMMY.zip
 
 transup:
 	@echo
 	@echo "------------------------------------------------"
 	@echo "Updating translation files with any new strings."
 	@echo "------------------------------------------------"
-	@chmod +x scripts/update-strings.sh
-	@scripts/update-strings.sh $(LOCALES)
+	chmod +x scripts/update-strings.sh
+	scripts/update-strings.sh $(LOCALES)
 
 transcompile:
 	@echo
 	@echo "----------------------------------------"
 	@echo "Compiled translation files to .qm files."
 	@echo "----------------------------------------"
-	@chmod +x scripts/compile-strings.sh
-	@scripts/compile-strings.sh $(LRELEASE) $(LOCALES)
+	chmod +x scripts/compile-strings.sh
+	scripts/compile-strings.sh "$(LRELEASE)" $(LOCALES)
 
 transclean:
 	@echo

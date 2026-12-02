@@ -1,56 +1,85 @@
-#!/bin/bash
-LOCALES=$*
+#!/usr/bin/env bash
+set -euo pipefail
 
-# Get newest .py files so we don't update strings unnecessarily
+PLUGIN_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$PLUGIN_DIR"
 
-CHANGED_FILES=0
-PYTHON_FILES=`find . -regex ".*\(ui\|py\)$" -type f`
-for PYTHON_FILE in $PYTHON_FILES
-do
-  CHANGED=$(stat -c %Y $PYTHON_FILE)
-  if [ ${CHANGED} -gt ${CHANGED_FILES} ]
-  then
-    CHANGED_FILES=${CHANGED}
-  fi
+PYLUPDATE=""
+for tool in pylupdate6 pylupdate5 pylupdate4; do
+    if command -v "$tool" >/dev/null 2>&1; then
+        PYLUPDATE="$tool"
+        break
+    fi
 done
 
-# Qt translation stuff
-# for .ts file
-UPDATE=false
-for LOCALE in ${LOCALES}
-do
-  TRANSLATION_FILE="i18n/QGisImajnetPlugin_$LOCALE.ts"
-  if [ ! -f ${TRANSLATION_FILE} ]
-  then
-    # Force translation string collection as we have a new language file
-    touch ${TRANSLATION_FILE}
-    UPDATE=true
-    break
-  fi
-
-  MODIFICATION_TIME=$(stat -c %Y ${TRANSLATION_FILE})
-  if [ ${CHANGED_FILES} -gt ${MODIFICATION_TIME} ]
-  then
-    # Force translation string collection as a .py file has been updated
-    UPDATE=true
-    break
-  fi
-done
-
-if [ ${UPDATE} == true ]
-# retrieve all python files
-then
-  print ${PYTHON_FILES}
-  # update .ts
-  echo "Please provide translations by editing the translation files below:"
-  for LOCALE in ${LOCALES}
-  do
-    echo "i18n/QGisImajnetPlugin_"${LOCALE}".ts"
-    # Note we don't use pylupdate with qt .pro file approach as it is flakey
-    # about what is made available.
-    pylupdate4 -noobsolete ${PYTHON_FILES} -ts i18n/QGisImajnetPlugin_${LOCALE}.ts
-  done
-else
-  echo "No need to edit any translation files (.ts) because no python files"
-  echo "has been updated since the last update translation. "
+if [[ -z "$PYLUPDATE" ]]; then
+    echo "No PyQt extraction tool found. Add pylupdate6, pylupdate5 or pylupdate4 to PATH." >&2
+    exit 1
 fi
+echo "Extracting translations with $PYLUPDATE"
+
+LOCALES=(en)
+for argument in "$@"; do
+    read -r -a items <<< "$argument"
+    LOCALES+=("${items[@]}")
+done
+for catalog in i18n/QGisImajnetPlugin_*.ts; do
+    locale="${catalog#i18n/QGisImajnetPlugin_}"
+    LOCALES+=("${locale%.ts}")
+done
+SOURCES=()
+while IFS= read -r -d '' source; do
+    SOURCES+=("$source")
+done < <(find . \( -type d \( -name bin -o -name resources -o -name __pycache__ -o -name .venv \) -prune \) -o \( -type f \( -name '*.py' -o -name '*.ui' \) -print0 \))
+
+fill_english_translations() {
+    python3 - "$1" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+source_re = re.compile(r"^(\s*)<source>(.*)</source>\s*$")
+unfinished_re = re.compile(r"^(\s*)<translation type=\"unfinished\"\s*/>\s*$")
+out = []
+filled = 0
+i = 0
+while i < len(lines):
+    line = lines[i]
+    source_match = source_re.match(line.rstrip("\n"))
+    unfinished_match = (
+        unfinished_re.match(lines[i + 1].rstrip("\n")) if i + 1 < len(lines) else None
+    )
+    if source_match and unfinished_match:
+        source = source_match.group(2)
+        out.append(line if line.endswith("\n") else line + "\n")
+        out.append(
+            f"{unfinished_match.group(1)}<translation>{source}</translation>\n"
+        )
+        filled += 1
+        i += 2
+        continue
+    out.append(line if line.endswith("\n") else line + "\n")
+    i += 1
+
+if filled:
+    path.write_text("".join(out), encoding="utf-8")
+    print(f"Filled {filled} English source translation(s) in {path}")
+PY
+}
+
+while IFS= read -r locale; do
+    catalog="i18n/QGisImajnetPlugin_${locale}.ts"
+    if [[ ! -f "$catalog" ]]; then
+        printf '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE TS>\n<TS version="2.0" language="%s" sourcelanguage="en"/>\n' "$locale" > "$catalog"
+    fi
+    if [[ "$PYLUPDATE" == pylupdate6 ]]; then
+        "$PYLUPDATE" --no-obsolete --ts "$catalog" "${SOURCES[@]}"
+    else
+        "$PYLUPDATE" -noobsolete "${SOURCES[@]}" -ts "$catalog"
+    fi
+    if [[ "$locale" == "en" ]]; then
+        fill_english_translations "$catalog"
+    fi
+done < <(printf '%s\n' "${LOCALES[@]}" | sort -u)

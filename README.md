@@ -1,1 +1,0 @@
-# imajnet-qgis-plugin

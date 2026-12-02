@@ -7,12 +7,14 @@
 # This file should be included when you package your plugin.# Mandatory items:
 
 [general]
-name=Imajnet QGIS 
-qgisMinimumVersion=3.6
-description=Imajnet QGIS
-version=V.X
+name=Imajnet QGIS QGIS_PLUGIN_VARIANT
+qgisMinimumVersion=4.2
+qgisMaximumVersion=4.98
+description=Imajnet QGIS Plugin QGIS_PLUGIN_VARIANT
+version=VERSION
 author=Imajing sas
 email=support@imajnet.net
+supportsQt6=True
 
 about=imajnet® is a safe and powerful featured web service giving access to nationwide surveys performed with imajbox® mobile mapping system, for any entity within an organization. Flexible, imajnet® is provided with extensions and SDKs to be integrated in ESRI suite and any other third party GIS web or desktop application. More than a hosting platform for up-to-date field geo-localized images, imajnet® provides a set of tools to extract GIS data from surveys, search for places in geographical or linear coordinates, project vector layers in images, compare surveys over time and make 3D measurements.
 

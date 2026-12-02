@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 /***************************************************************************
  QGisImajnetPlugin
@@ -20,7 +19,9 @@
  *                                                                         *
  ***************************************************************************/
  This script initializes the plugin, making it known to QGIS.
-"""
+"""  # noqa: N999
+
+from .qgis_imajnet_plugin import QGisImajnetPlugin
 
 
 # noinspection PyPep8Naming
@@ -30,6 +31,5 @@ def classFactory(iface):  # pylint: disable=invalid-name
     :param iface: A QGIS interface instance.
     :type iface: QgsInterface
     """
-    #
-    from .QGisImajnetPlugin import QGisImajnetPlugin
+
     return QGisImajnetPlugin(iface)

@@ -11,9 +11,9 @@ import xmlrpc.client
 from optparse import OptionParser
 
 # Configuration
-PROTOCOL = 'http'
+PROTOCOL = 'https'
 SERVER = 'plugins.qgis.org'
-PORT = '80'
+PORT = '443'
 ENDPOINT = '/plugins/RPC2/'
 VERBOSE = False
 
@@ -36,8 +36,8 @@ def main(parameters, arguments):
     server = xmlrpc.client.ServerProxy(address, verbose=VERBOSE)
 
     try:
-        plugin_id, version_id = server.plugin.upload(
-            xmlrpc.client.Binary(open(arguments[0]).read()))
+        with open(arguments[0], 'rb') as f:
+            plugin_id, version_id = server.plugin.upload(xmlrpc.client.Binary(f.read()))
         print("Plugin ID: %s" % plugin_id)
         print("Version ID: %s" % version_id)
     except xmlrpc.client.ProtocolError as err:
@@ -95,8 +95,8 @@ if __name__ == "__main__":
     if not options.username:
         # interactive mode
         username = getpass.getuser()
-        print "Please enter user name [%s] :"%username,
-        res = raw_input()
+        print()
+        res = input("Please enter user name [%s] : " % username)
         if res != "":
             options.username = res
         else:
